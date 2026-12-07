@@ -11,9 +11,9 @@ on:
         required: true
         default: '14047afecd8bfcb7685edf2d88bb65bbffa31f25'
       localversion:
-        description: 'Kernel LOCALVERSION suffix (e.g. -Wild or -android14-11-g...)'
+        description: 'Kernel LOCALVERSION suffix (default: Xiaomi stock 6.1.157 GKI)'
         required: true
-        default: '-Wild'
+        default: '-android14-11-g14047afecd8b-ab16012876'
       lto_mode:
         description: 'Kernel LTO mode matching target kernel ABI'
         required: true
@@ -61,7 +61,7 @@ jobs:
             PUBLISH_RELEASE="${{ inputs.publish_release }}"
           else
             KERNEL_COMMIT="14047afecd8bfcb7685edf2d88bb65bbffa31f25"
-            LOCALVERSION="-Wild"
+            LOCALVERSION="-android14-11-g14047afecd8b-ab16012876"
             LTO_MODE="none"
             CFI_CLANG="true"
             RELEASE_TAG="${GITHUB_REF_NAME}"
@@ -227,7 +227,7 @@ jobs:
           body: |
             ## COMICFLY ZRAM LZ4KDS + SDDC (${{ steps.compile.outputs.kernel_release }})
 
-            - **目标内核 (`vermagic`)**：`${{ steps.compile.outputs.kernel_release }}`
+            - **目标内核 (`vermagic`)**：`${{ steps.compile.outputs.kernel_release }}`（匹配小米官方 HyperOS 6.1.157 GKI 原厂 KMI，同时兼容 `6.1.157-android14-11-g2de7246565ac-mi` 及其他同 KMI 的 6.1.157 GKI 内核）
             - **内核源码基线**：AOSP `android14-6.1` (`${{ steps.params.outputs.kernel_commit }}`)
             - **ABI 配置**：`LTO=${{ steps.params.outputs.lto_mode }}` / `CFI_CLANG=${{ steps.params.outputs.cfi_clang }}` / `SHADOW_CALL_STACK=y` / `MODVERSIONS=y`
             - **核心特性**：

@@ -33,8 +33,8 @@
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `kernel_commit` | `14047afecd8bfcb7685edf2d88bb65bbffa31f25` | AOSP `android14-6.1` GKI 提交哈希（默认 `6.1.157`） |
-| `localversion` | `-Wild` | 目标内核 `uname -r` 后缀（需与手机运行内核的 `vermagic` 完全一致） |
+| `kernel_commit` | `14047afecd8bfcb7685edf2d88bb65bbffa31f25` | AOSP `android14-6.1` GKI 提交哈希（默认小米 HyperOS 官方 `6.1.157`） |
+| `localversion` | `-android14-11-g14047afecd8b-ab16012876` | 目标内核后缀（默认匹配小米官方 `6.1.157` GKI `system_dlkm` 原厂 `vermagic`，兼容官方 `6.1.157-android14-11-g2de7246565ac-mi` 及同 KMI 第三方 6.1.157 内核） |
 | `lto_mode` | `none` | 目标内核的 LTO 模式：`none` / `thin` / `full` |
 | `cfi_clang` | `true` | 是否开启 `CONFIG_CFI_CLANG`（需与目标内核一致） |
 | `release_tag` | `v1.0.0` | 版本号与 GitHub Release Tag |

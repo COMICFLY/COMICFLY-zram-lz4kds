@@ -1,4 +1,4 @@
-# COMICFLY ZRAM LZ4KDS + SDDC (Linux 6.1 GKI)
+# 小米14Ultra ZRAM LZ4KDS + SDDC (Linux 6.1 GKI)
 
 由 **COMICFLY** 维护的 Linux 6.1 GKI 通用 `zram.ko`（`crystal_hybridswap`）驱动源码、KernelSU / Magisk 刷机模块模板与自动化 GitHub Actions 编译发布仓库。
 

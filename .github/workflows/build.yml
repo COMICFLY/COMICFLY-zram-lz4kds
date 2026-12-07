@@ -1,0 +1,250 @@
+name: COMICFLY ZRAM LZ4KDS Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      kernel_commit:
+        description: 'AOSP android14-6.1 GKI commit SHA or ref (default: 6.1.157)'
+        required: true
+        default: '14047afecd8bfcb7685edf2d88bb65bbffa31f25'
+      localversion:
+        description: 'Kernel LOCALVERSION suffix (e.g. -Wild or -android14-11-g...)'
+        required: true
+        default: '-Wild'
+      lto_mode:
+        description: 'Kernel LTO mode matching target kernel ABI'
+        required: true
+        type: choice
+        default: 'none'
+        options:
+          - none
+          - thin
+          - full
+      cfi_clang:
+        description: 'Enable CONFIG_CFI_CLANG (must match target kernel)'
+        required: true
+        type: boolean
+        default: true
+      release_tag:
+        description: 'Version / Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+      publish_release:
+        description: 'Publish GitHub Release with zram.ko and flashable zip'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout COMICFLY-zram-lz4kds
+        uses: actions/checkout@v4
+
+      - name: Resolve build parameters
+        id: params
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            KERNEL_COMMIT="${{ inputs.kernel_commit }}"
+            LOCALVERSION="${{ inputs.localversion }}"
+            LTO_MODE="${{ inputs.lto_mode }}"
+            CFI_CLANG="${{ inputs.cfi_clang }}"
+            RELEASE_TAG="${{ inputs.release_tag }}"
+            PUBLISH_RELEASE="${{ inputs.publish_release }}"
+          else
+            KERNEL_COMMIT="14047afecd8bfcb7685edf2d88bb65bbffa31f25"
+            LOCALVERSION="-Wild"
+            LTO_MODE="none"
+            CFI_CLANG="true"
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            PUBLISH_RELEASE="true"
+          fi
+
+          # Numeric versionCode from vX.Y.Z -> X*100 + Y*10 + Z (fallback 100)
+          VER_CODE=$(python3 - "$RELEASE_TAG" <<'PY'
+          import re, sys
+          m = re.search(r'(\d+)\.(\d+)\.(\d+)', sys.argv[1])
+          print(int(m.group(1))*100 + int(m.group(2))*10 + int(m.group(3)) if m else 100)
+          PY
+          )
+
+          {
+            echo "kernel_commit=$KERNEL_COMMIT"
+            echo "localversion=$LOCALVERSION"
+            echo "lto_mode=$LTO_MODE"
+            echo "cfi_clang=$CFI_CLANG"
+            echo "release_tag=$RELEASE_TAG"
+            echo "version_code=$VER_CODE"
+            echo "publish_release=$PUBLISH_RELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "=== Build Parameters ==="
+          echo "KERNEL_COMMIT=$KERNEL_COMMIT"
+          echo "LOCALVERSION=$LOCALVERSION"
+          echo "LTO_MODE=$LTO_MODE"
+          echo "CFI_CLANG=$CFI_CLANG"
+          echo "RELEASE_TAG=$RELEASE_TAG (versionCode=$VER_CODE)"
+          echo "PUBLISH_RELEASE=$PUBLISH_RELEASE"
+
+      - name: Set up Clang 17 and kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang-17 lld-17 llvm-17 gcc-aarch64-linux-gnu \
+            bison flex libssl-dev libelf-dev bc ccache zip \
+            libncurses-dev curl tar cpio dwarves python3
+          for tool in clang ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-strip; do
+            sudo ln -sf "/usr/bin/${tool}-17" "/usr/bin/${tool}"
+          done
+          clang --version
+
+      - name: Download AOSP Linux 6.1 GKI kernel source
+        run: |
+          mkdir -p kernel_common
+          echo "Fetching AOSP kernel/common @ ${{ steps.params.outputs.kernel_commit }}..."
+          curl -fsSL "https://android.googlesource.com/kernel/common/+archive/${{ steps.params.outputs.kernel_commit }}.tar.gz" \
+            | tar -xz -C kernel_common
+          head -n 6 kernel_common/Makefile
+
+      - name: Integrate COMICFLY crystal_hybridswap driver into kernel tree
+        run: |
+          cp -r drivers/crystal_hybridswap kernel_common/drivers/block/
+          cp -r include/* kernel_common/include/
+          echo 'source "drivers/block/crystal_hybridswap/Kconfig"' >> kernel_common/drivers/block/Kconfig
+          echo 'obj-$(CONFIG_CRYSTAL_HYBRIDSWAP) += crystal_hybridswap/' >> kernel_common/drivers/block/Makefile
+
+      - name: Configure and compile zram.ko
+        id: compile
+        run: |
+          cd kernel_common
+
+          # Lock exact vermagic LOCALVERSION suffix
+          cat > scripts/setlocalversion <<EOF
+          #!/bin/sh
+          printf '%s\n' '${{ steps.params.outputs.localversion }}'
+          EOF
+          chmod +x scripts/setlocalversion
+
+          make ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- gki_defconfig
+
+          # Base ABI & COMICFLY ZRAM LZ4KDS + SDDC options
+          ./scripts/config \
+            --disable LTO_CLANG_FULL \
+            --disable LTO_CLANG_THIN \
+            --disable LTO_NONE \
+            --enable SHADOW_CALL_STACK \
+            --enable MODVERSIONS \
+            --disable TRIM_UNUSED_KSYMS \
+            --disable ZRAM \
+            --module ZSMALLOC \
+            --module CRYSTAL_HYBRIDSWAP \
+            --enable CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK \
+            --enable CRYSTAL_HYBRIDSWAP_SDDC \
+            --enable CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD \
+            --set-str CRYSTAL_HYBRIDSWAP_ZRAM_DEF_COMP "lz4kds"
+
+          case "${{ steps.params.outputs.lto_mode }}" in
+            none) ./scripts/config --enable LTO_NONE ;;
+            thin) ./scripts/config --enable LTO_CLANG_THIN ;;
+            full) ./scripts/config --enable LTO_CLANG_FULL ;;
+          esac
+
+          if [ "${{ steps.params.outputs.cfi_clang }}" = "true" ]; then
+            ./scripts/config --enable CFI_CLANG
+          else
+            ./scripts/config --disable CFI_CLANG
+          fi
+
+          make ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+
+          echo "=== Key kernel config ==="
+          grep -E "^CONFIG_(ZRAM|ZSMALLOC|CRYSTAL_HYBRIDSWAP|LTO_|CFI_CLANG|SHADOW_CALL_STACK|MODVERSIONS)" .config
+
+          # Build vmlinux + modules to generate exact Module.symvers CRCs and zram.ko
+          make ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" vmlinux modules
+
+          KO_PATH="drivers/block/crystal_hybridswap/zram.ko"
+          test -f "$KO_PATH"
+          llvm-strip --strip-debug "$KO_PATH"
+
+          KREL=$(make -s ARCH=arm64 LLVM=1 kernelrelease)
+          echo "kernel_release=$KREL" >> "$GITHUB_OUTPUT"
+
+          echo "=== Module verification ==="
+          strings "$KO_PATH" | grep -E "^(vermagic|author|depends|license|description|name)="
+          llvm-nm -u "$KO_PATH" | head -n 30
+
+          mkdir -p ../out
+          cp "$KO_PATH" ../out/zram.ko
+          cp Module.symvers ../out/Module.symvers
+          cp .config ../out/built.config
+          ls -lh ../out/zram.ko
+
+      - name: Package COMICFLY Magisk / KernelSU module
+        id: pkg
+        run: |
+          python3 scripts/package_module.py \
+            --ko out/zram.ko \
+            --template-dir module \
+            --out-dir out \
+            --kernel-ver "${{ steps.compile.outputs.kernel_release }}" \
+            --version "${{ steps.params.outputs.release_tag }}" \
+            --version-code "${{ steps.params.outputs.version_code }}"
+
+          ZIP_FILE=$(ls out/COMICFLY-zram-lz4kds-*.zip | head -n 1)
+          echo "zip_file=$ZIP_FILE" >> "$GITHUB_OUTPUT"
+          echo "ko_md5=$(md5sum out/zram.ko | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          echo "ko_sha256=$(sha256sum out/zram.ko | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          cat out/SHA256SUMS.txt
+          cat out/MD5SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: COMICFLY-zram-lz4kds-${{ steps.compile.outputs.kernel_release }}-${{ steps.params.outputs.release_tag }}
+          path: |
+            out/zram.ko
+            out/COMICFLY-zram-lz4kds-*.zip
+            out/SHA256SUMS.txt
+            out/MD5SUMS.txt
+            out/Module.symvers
+            out/built.config
+
+      - name: Publish GitHub Release
+        if: steps.params.outputs.publish_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.params.outputs.release_tag }}
+          name: COMICFLY ZRAM LZ4KDS + SDDC ${{ steps.params.outputs.release_tag }} (${{ steps.compile.outputs.kernel_release }})
+          body: |
+            ## COMICFLY ZRAM LZ4KDS + SDDC (${{ steps.compile.outputs.kernel_release }})
+
+            - **目标内核 (`vermagic`)**：`${{ steps.compile.outputs.kernel_release }}`
+            - **内核源码基线**：AOSP `android14-6.1` (`${{ steps.params.outputs.kernel_commit }}`)
+            - **ABI 配置**：`LTO=${{ steps.params.outputs.lto_mode }}` / `CFI_CLANG=${{ steps.params.outputs.cfi_clang }}` / `SHADOW_CALL_STACK=y` / `MODVERSIONS=y`
+            - **核心特性**：
+              - 启用 **LZ4KDS**（`LZ4KD` + `SDDC` 跨页相似性去重 `REF/ALIAS/DELTA`）
+              - 修复 Linux 6.1 XArray `XA_ZERO_ENTRY` 4 处移植 Bug（彻底消除 `conversion_failures` / `decode_failures` / `err=-5`）
+              - 集成 KernelSU 原生 `sepolicy.rule`、`service.sh` 算法回切兜底
+              - 集成 HyperOS `extm` 护盘自动回写（日写配额 **2 GiB/天**，`zram_wm_ratio=60%`）
+            - **`zram.ko` 校验**：
+              - MD5: `${{ steps.pkg.outputs.ko_md5 }}`
+              - SHA256: `${{ steps.pkg.outputs.ko_sha256 }}`
+
+            ### 附件说明
+            - `COMICFLY-zram-lz4kds-*.zip`：Magisk / KernelSU 通用刷入模块包（推荐使用）
+            - `zram.ko`：独立裁剪后的内核模块文件
+            - `SHA256SUMS.txt` / `MD5SUMS.txt`：文件校验和
+          files: |
+            out/zram.ko
+            out/COMICFLY-zram-lz4kds-*.zip
+            out/SHA256SUMS.txt
+            out/MD5SUMS.txt

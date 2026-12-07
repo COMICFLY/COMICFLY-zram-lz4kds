@@ -1,0 +1,6 @@
+id=comicfly_zram_lz4kds
+name=COMICFLY ZRAM LZ4KDS + SDDC
+version=v1.0.0
+versionCode=100
+author=COMICFLY
+description=COMICFLY Linux 6.1 ZRAM LZ4KDS + SDDC 跨页去重与 Hybridswap 驱动（修复 Linux 6.1 XArray XA_ZERO_ENTRY Bug，集成护盘回写配额）。

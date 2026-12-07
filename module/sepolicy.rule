@@ -1,0 +1,2 @@
+allow system_perf_init swap_block_device blk_file *
+allow system_perf_init block_device blk_file *
